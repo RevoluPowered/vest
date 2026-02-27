@@ -28,6 +28,9 @@ class Params:
 	## Port to connect to for sending results
 	var port: int = -1
 
+	## Log file path for capturing push_error output
+	var log_file: String = ""
+
 	## Validate parameters.
 	## [br][br]
 	## Returns an array of error messages, or an empty array of the parameters
@@ -52,6 +55,7 @@ class Params:
 		if report_file: result.append_array(["--vest-report-file", report_file])
 		if host: result.append_array(["--vest-host", host])
 		if port != -1: result.append_array(["--vest-port", str(port)])
+		if log_file: result.append_array(["--vest-log-file", log_file])
 
 		match only_mode:
 			Vest.__.ONLY_DISABLED: result.append("--no-only")
@@ -76,17 +80,33 @@ class Params:
 			elif arg == "--vest-report-format": result.report_format = val
 			elif arg == "--vest-port": result.port = val.to_int()
 			elif arg == "--vest-host": result.host = val
+			elif arg == "--vest-log-file": result.log_file = val
 			elif arg == "--no-only": result.only_mode = Vest.__.ONLY_DISABLED
 			elif arg == "--only": result.only_mode = Vest.__.ONLY_ENABLED
 			elif arg == "--auto-only": result.only_mode = Vest.__.ONLY_AUTO
 
 		return result
 
+static func uuid4() -> String:
+	var b := PackedByteArray()
+	b.resize(16)
+	for i in 16:
+		b[i] = randi() & 0xff
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x" % [
+		b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+		b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]
+
 ## Run vest CLI with parameters.
 ## [br][br]
 ## Returns the spawned process' ID.
 static func run(params: Params) -> int:
-	var args = ["--headless", "-s", (VestCLI as Script).resource_path]
+	var log_dir := ProjectSettings.globalize_path("user://unit-tests")
+	DirAccess.make_dir_recursive_absolute(log_dir)
+	var log_path := log_dir.path_join("%s.log" % uuid4())
+	params.log_file = log_path
+	var args = ["--headless", "--log-file", log_path, "-s", (VestCLI as Script).resource_path]
 	return OS.create_instance(args + params.to_args())
 
 ## Run vest in debug mode.
@@ -103,6 +123,20 @@ func _init():
 	await process_frame
 
 	var params := Params.parse(OS.get_cmdline_args())
+
+	# Auto-detect log file if not explicitly provided
+	if params.log_file.is_empty():
+		# Check if --log-file was passed as a Godot engine arg
+		var engine_args := OS.get_cmdline_args()
+		for i in range(engine_args.size()):
+			if engine_args[i] == "--log-file" and i + 1 < engine_args.size():
+				params.log_file = engine_args[i + 1]
+				break
+		# Fall back to Godot's default log path
+		if params.log_file.is_empty():
+			params.log_file = ProjectSettings.globalize_path(
+				ProjectSettings.get_setting("debug/file_logging/log_path", "user://logs/godot.log"))
+
 	var runner := VestCLIRunner.new()
 
 	var exit_code := await runner.run(params)

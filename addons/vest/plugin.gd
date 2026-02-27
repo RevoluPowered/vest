@@ -2,6 +2,7 @@
 extends EditorPlugin
 
 var bottom_control: Control
+var status_indicator: Control
 
 static var SETTINGS := [
 	{
@@ -53,7 +54,17 @@ func _enter_tree():
 	add_control_to_bottom_panel(bottom_control, "Vest")
 
 	add_settings(SETTINGS)
-	
+
+	# Status indicator (bottom-right overlay, auto-runs tests on save)
+	status_indicator = preload("res://addons/vest/ui/vest-status-indicator.gd").new()
+	var base := EditorInterface.get_base_control()
+	base.add_child(status_indicator)
+	status_indicator.set_anchors_and_offsets_preset(
+		Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_KEEP_SIZE, 12)
+	status_indicator.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	status_indicator.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	resource_saved.connect(status_indicator.handle_resource_saved)
+
 	# Create commands
 	for command in Vest.__.create_commands():
 		add_child(command)
@@ -62,6 +73,9 @@ func _exit_tree():
 	resource_saved.disconnect(bottom_control.handle_resource_saved)
 	remove_control_from_bottom_panel(bottom_control)
 	bottom_control.queue_free()
+
+	resource_saved.disconnect(status_indicator.handle_resource_saved)
+	status_indicator.queue_free()
 
 	remove_settings(SETTINGS)
 

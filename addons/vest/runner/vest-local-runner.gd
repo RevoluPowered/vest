@@ -2,6 +2,8 @@ extends "res://addons/vest/runner/vest-base-runner.gd"
 class_name VestLocalRunner
 
 var _result_buffer: VestResult.Suite
+var log_file: String = ""
+var _log_offset: int = 0
 
 ## Run a test script
 func run_script(script: Script, only_mode: int = Vest.__.ONLY_DEFAULT) -> VestResult.Suite:
@@ -90,13 +92,71 @@ func _run_case(case: VestDefs.Case, test_instance: VestTest, run_only: bool, is_
 	if run_only and not case.is_only and not is_parent_only:
 		return null
 
+	_mark_log_position()
 	await test_instance._begin(case)
 	await case.callback.call()
 	await test_instance._finish(case)
+	_check_log_for_errors(test_instance)
 
 	on_partial_result.emit(_result_buffer)
 
 	return test_instance._get_result()
+
+func _mark_log_position() -> void:
+	if log_file.is_empty():
+		return
+	var fa := FileAccess.open(log_file, FileAccess.READ)
+	if fa:
+		fa.seek_end()
+		_log_offset = fa.get_position()
+
+func _check_log_for_errors(test_instance: VestTest) -> void:
+	if log_file.is_empty():
+		return
+	var fa := FileAccess.open(log_file, FileAccess.READ)
+	if not fa:
+		return
+	if fa.get_length() <= _log_offset:
+		return
+	fa.seek(_log_offset)
+	var new_content := fa.get_buffer(fa.get_length() - _log_offset).get_string_from_utf8()
+	var errors := _parse_gdscript_errors(new_content)
+	if not errors.is_empty():
+		var msg := "\n".join(errors)
+		test_instance.fail("push_error during test:\n" + msg)
+		for err in errors:
+			print_rich("[color=red]VEST ERROR:[/color] %s — in [b]%s[/b]" % [err, test_instance._result.case.description])
+
+## Parse log content and return only errors with a GDScript backtrace or SCRIPT ERROR.
+## Filters out pure engine/renderer errors (null material, RID, etc.) that are
+## false positives in headless mode.
+static func _parse_gdscript_errors(content: String) -> PackedStringArray:
+	var errors: PackedStringArray = []
+	var lines := content.split("\n")
+	var i := 0
+	while i < lines.size():
+		var line := lines[i].strip_edges()
+		if line.begins_with("SCRIPT ERROR:"):
+			errors.append(line)
+			i += 1
+		elif line.begins_with("ERROR:"):
+			# Look ahead: does this error block have a GDScript backtrace?
+			var has_backtrace := false
+			var j := i + 1
+			while j < lines.size():
+				var next := lines[j].strip_edges()
+				if next.is_empty() or next.begins_with("ERROR:") or next.begins_with("SCRIPT ERROR:") or next.begins_with("WARNING:"):
+					break
+				if next.contains("GDScript backtrace"):
+					has_backtrace = true
+					break
+				j += 1
+			if has_backtrace:
+				errors.append(line)
+			i = j
+		else:
+			i += 1
+	return errors
 
 func _run_suite(result: VestResult.Suite, suite: VestDefs.Suite, test_instance: VestTest, run_only: bool, is_parent_only: bool = false) -> VestResult.Suite:
 	if run_only and not suite.has_only() and not is_parent_only:

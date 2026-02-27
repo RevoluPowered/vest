@@ -31,6 +31,7 @@ func run(params: VestCLI.Params) -> int:
 
 func _run_tests(params: VestCLI.Params) -> VestResult.Suite:
 	var runner := VestLocalRunner.new()
+	runner.log_file = params.log_file
 	runner.on_partial_result.connect(func(result: VestResult.Suite):
 		if _peer != null:
 			if result != null:
